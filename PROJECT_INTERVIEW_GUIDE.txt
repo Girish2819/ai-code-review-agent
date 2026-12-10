@@ -1,0 +1,772 @@
+AI CODE REVIEW AGENT - INTERVIEW PROJECT GUIDE
+================================================
+
+
+1. PROJECT OVERVIEW
+-------------------
+
+The AI Code Review Agent is a full-stack application that automatically reviews
+GitHub Pull Requests. It receives Pull Request events from GitHub, fetches the
+changed code, runs several AI-based code analysis tasks, stores the result, and
+posts findings back to the Pull Request.
+
+The project also provides a React dashboard where users can see the saved
+reviews, review scores, summaries, security issues, code smells, and naming
+suggestions.
+
+In simple terms:
+
+Developer creates or updates a Pull Request
+        |
+        v
+GitHub sends a webhook to the FastAPI backend
+        |
+        v
+Backend fetches the PR file changes from the GitHub API
+        |
+        v
+LangGraph runs multiple AI review agents
+        |
+        v
+Gemini analyzes the changed code
+        |
+        v
+Backend saves the review in MongoDB
+        |
+        v
+Backend posts a GitHub review and inline comments
+        |
+        v
+React dashboard displays the stored review
+
+
+2. BUSINESS PURPOSE
+-------------------
+
+Manual code review is important but can take significant time. Reviewers may
+miss repeated security mistakes, naming problems, maintainability issues, or
+best-practice violations. This project automates the first-pass review.
+
+The application helps with:
+
+- Detecting security vulnerabilities in changed code
+- Finding code smells and maintainability concerns
+- Identifying naming problems
+- Suggesting best-practice improvements
+- Producing an overall review summary
+- Providing a review score from 0 to 100
+- Posting findings directly inside the GitHub Pull Request
+- Keeping an analysis history in MongoDB
+
+It should be described as an AI-assisted code review system, not a replacement
+for human code review. A developer or maintainer still makes the final merge
+decision.
+
+
+3. END-TO-END WORKFLOW
+----------------------
+
+Step 1: Pull Request event
+The GitHub repository is configured with a webhook. GitHub sends a POST request
+to /api/webhook when a Pull Request is opened, synchronized with a new commit,
+or reopened.
+
+Step 2: Signature verification
+The webhook route reads the raw request body and verifies the
+X-Hub-Signature-256 header using HMAC-SHA256 and the configured webhook secret.
+This prevents unsigned or incorrectly signed webhook data from being accepted.
+
+Step 3: Fast response
+After validating the payload, the backend starts the review as a background
+task and immediately returns HTTP 200 with status "accepted". This avoids
+making GitHub wait for the potentially slower AI analysis.
+
+Step 4: Pull Request filtering
+The webhook controller processes only opened, synchronize, and reopened actions.
+Other GitHub events are ignored.
+
+Step 5: Fetch changed files
+The GitHub service calls:
+
+GET https://api.github.com/repos/{owner}/{repository}/pulls/{number}/files
+
+The result contains changed filenames and patch/diff information. The backend
+builds a text diff containing the file names and patches.
+
+Step 6: AI orchestration
+The backend invokes a LangGraph workflow. The workflow first runs the analysis
+agents sequentially to reduce API pressure:
+
+1. Security agent
+2. Code smell agent
+3. Naming agent
+4. Best-practice agent
+
+After all agent results are collected, the summary agent creates an overall
+assessment and recommendation such as APPROVE, REQUEST_CHANGES, or COMMENT.
+The orchestrator then calculates a review score.
+
+Step 7: Structured output
+Each agent asks Gemini to return JSON. The backend parses or extracts valid JSON
+from the model response and normalizes the result into fields such as security,
+smells, naming, suggestions, summary, recommendation, and review_score.
+
+Step 8: Save in MongoDB
+The review is inserted into the reviews collection with information including:
+
+- Unique ID
+- Pull Request title
+- Repository name
+- Pull Request number
+- Completion status
+- Summary
+- Security findings
+- Code smells
+- Naming findings
+- Suggestions
+- Review score
+- Gemini model
+- Processing time
+- Review version
+- Original webhook payload
+- Creation timestamp
+
+Step 9: Post to GitHub
+The backend tries to post a GitHub Pull Request review with inline comments.
+Each detected issue can include:
+
+- File path
+- Line number
+- Severity
+- Issue description
+- Suggested fix
+
+If no line-based comments are available or the inline review fails, the system
+posts a normal issue comment as a fallback.
+
+Step 10: Display in dashboard
+The React dashboard calls GET /api/reviews. It displays review cards and allows
+selection of a review to show detailed findings and metadata.
+
+
+4. PROJECT ARCHITECTURE
+-----------------------
+
+Frontend
+- React single-page application
+- Vite development server and build tool
+- Custom API and React hook for backend communication
+- Dashboard, review list, review card, and review details components
+
+Backend API
+- FastAPI application
+- Route layer for webhook and review endpoints
+- Controller layer for orchestration
+- Service layer for AI, database, GitHub, and analysis operations
+- Configuration and utility modules
+- Structured logging
+
+AI workflow
+- LangGraph controls the review workflow
+- LangChain provides Gemini model integration
+- Gemini generates structured analysis
+- A deterministic fallback review is available if the AI workflow fails
+
+Database
+- MongoDB stores reviews
+- Motor provides asynchronous database operations
+
+External integrations
+- GitHub REST API
+- GitHub HMAC-secured webhooks
+- ngrok for exposing a local backend during testing
+
+
+5. TECHNOLOGY STACK AND WHY IT IS USED
+--------------------------------------
+
+Python
+Python is used for the backend and AI orchestration because it has strong
+libraries for API development, asynchronous programming, data processing,
+machine learning, and generative AI integration.
+
+FastAPI
+FastAPI is used as the backend web framework because it provides:
+
+- Fast API development
+- Native async/await support
+- Automatic OpenAPI and Swagger documentation
+- Pydantic data validation
+- Lightweight and clear route definitions
+
+It is suitable for a GitHub webhook receiver and REST API.
+
+Pydantic and Pydantic Settings
+Pydantic validates structured data. Pydantic Settings reads environment variables
+and creates typed settings for the GitHub token, Gemini key, webhook secret,
+MongoDB URI, and database name.
+
+Uvicorn
+Uvicorn is the ASGI server that runs the FastAPI application. ASGI and async
+handling are useful for webhook requests and database/network operations.
+
+LangChain
+LangChain is used to integrate application code with Gemini models. It provides
+the ChatGoogleGenerativeAI model interface and makes it possible to build
+prompt-driven AI features consistently.
+
+LangGraph
+LangGraph is used to coordinate the review as a graph of processing nodes. This
+design separates:
+
+- Agent execution
+- Summary generation
+- Score calculation
+
+It is more maintainable than placing all AI calls in one large function.
+
+Gemini
+Gemini is used as the large language model that understands code diffs and
+produces security, quality, naming, and summary findings.
+
+The temperature is set to zero in agents, which reduces randomness and makes
+analysis responses more consistent.
+
+MongoDB
+MongoDB is used as a document database because each review may contain variable
+lists and nested objects. It does not require every review to match a rigid
+relational table structure.
+
+Motor
+Motor is the asynchronous MongoDB driver for Python. It allows FastAPI to perform
+database operations without blocking the event loop.
+
+React
+React is used for the frontend because it supports reusable UI components,
+declarative rendering, and state-driven views. The dashboard and review detail
+card are natural React component responsibilities.
+
+React Hooks
+useState and useEffect manage loading, error, review data, and initial fetching.
+A custom useReviews hook keeps data-fetching logic separate from the dashboard
+view.
+
+Vite
+Vite provides fast development startup, hot module replacement, and an optimized
+frontend build. It is used instead of a heavier setup for this small React
+application.
+
+JavaScript Fetch API
+The frontend uses the browser Fetch API to call the FastAPI REST endpoints. It
+requires no additional HTTP client dependency.
+
+HTTPX
+HTTPX is used in the backend for asynchronous calls to GitHub and external
+services. It supports modern async requests and response error handling.
+
+GitHub REST API
+The GitHub API is used to fetch Pull Request file diffs and to post comments or
+inline Pull Request reviews.
+
+GitHub Webhooks
+Webhooks provide event-driven integration. GitHub notifies the backend whenever
+a relevant Pull Request action occurs instead of requiring constant polling.
+
+HMAC-SHA256
+HMAC verification proves that webhook requests were signed with the shared
+webhook secret. It helps prevent an untrusted caller from triggering the backend.
+
+ngrok
+ngrok creates a public HTTPS URL that forwards to the locally running backend.
+This is useful for webhook testing during development.
+
+
+6. BACKEND PROJECT STRUCTURE
+----------------------------
+
+backend/main.py
+- Creates the FastAPI application
+- Configures CORS
+- Registers all API routers
+- Provides the root and health endpoints
+
+backend/config/settings.py
+- Loads environment variables
+- Defines typed application settings
+
+backend/routes/
+- Defines HTTP endpoints
+- Parses requests and headers
+- Maps paths to controller functions
+
+backend/controllers/
+- Implements application workflow
+- Handles webhook processing
+- Coordinates reviews and review details
+
+backend/services/
+- ai_service.py: AI fallback and AI workflow entry point
+- analysis_service.py: Review list and manual review operations
+- db_service.py: MongoDB operations
+- github_service.py: GitHub API operations
+
+backend/graphs/review_graph.py
+- Defines the LangGraph state
+- Runs agents and score calculation
+- Produces the final review result
+
+backend/agents/
+- security_agent.py
+- smell_agent.py
+- naming_agent.py
+- best_practice_agent.py
+- summary_agent.py
+
+backend/utils/
+- github_webhook.py: HMAC signature verification
+- formatter.py: Formats review output for GitHub comments
+- logger.py: Logging configuration
+
+backend/models/
+- Pydantic review result model
+
+
+7. FRONTEND PROJECT STRUCTURE
+-----------------------------
+
+frontend/src/App.jsx
+- Main application component
+
+frontend/src/pages/Dashboard.jsx
+- Loads reviews
+- Displays loading and error states
+- Renders the review list
+
+frontend/src/components/PRList.jsx
+- Displays all review cards
+
+frontend/src/components/ReviewCard.jsx
+- Displays individual Pull Request summary information
+
+frontend/src/pages/ReviewDetails.jsx
+- Displays complete findings and metadata
+
+frontend/src/hooks/useReviews.js
+- Holds review state
+- Calls the backend API
+- Exposes loading, error, and fetch functions
+
+frontend/src/services/api.js
+- Defines the backend base URL
+- Calls review list and detail endpoints
+
+frontend/src/styles.css
+- Defines dashboard and card styles
+
+
+8. API ENDPOINTS
+----------------
+
+GET /
+Returns service status and basic service information.
+
+GET /health
+Reports configuration status for webhook, GitHub, Gemini, and MongoDB.
+
+POST /api/webhook
+Receives GitHub webhook events. Verifies signature and starts Pull Request review.
+
+GET /api/reviews
+Returns all saved reviews, sorted with the newest first.
+
+GET /api/reviews/{review_id}
+Returns details for one saved review.
+
+GET /api/reviews/{review_id}/timeline
+Returns basic review timeline events.
+
+GET /api/reviews/{review_id}/agents
+Returns the status and result count of review agents.
+
+POST /api/reviews/run
+Receives a manual review request and saves a review placeholder.
+
+GET /api/analytics
+Provides aggregate analytics for stored reviews.
+
+GET /api/repositories
+Provides repository-level review information.
+
+
+9. DATABASE AND DATA MODEL
+--------------------------
+
+The main MongoDB collection is reviews.
+
+A review document contains:
+
+id
+- A UUID used by frontend and API lookups.
+
+title
+- The Pull Request title.
+
+repository
+- Full repository name such as owner/repository.
+
+pr_number
+- GitHub Pull Request number.
+
+status
+- Current review status, normally completed.
+
+summary
+- Short executive assessment.
+
+security
+- Array of security issues.
+
+smells
+- Array of maintainability and code-smell issues.
+
+naming
+- Array of naming concerns.
+
+suggestions
+- Array of best-practice recommendations.
+
+review_score
+- Numeric score between 0 and 100.
+
+model
+- Gemini model used for the review.
+
+processing_time
+- Total analysis duration.
+
+review_version
+- Identifies the review workflow version.
+
+payload
+- Original GitHub webhook payload.
+
+created_at
+- Document creation timestamp.
+
+An individual issue may contain:
+- severity
+- file
+- line
+- issue
+- suggestion
+
+
+10. SECURITY CONSIDERATIONS
+---------------------------
+
+Webhook signature verification
+Every webhook is checked using the shared secret and HMAC-SHA256.
+
+Environment configuration
+API keys and GitHub tokens are stored outside source code in .env files.
+
+Constant-time comparison
+hmac.compare_digest is used so signature comparison is timing-safe.
+
+Bearer authentication
+GitHub API calls use the configured GitHub token in the Authorization header.
+
+CORS
+The backend currently allows cross-origin requests for development. In a
+production deployment, CORS origins should be restricted to known frontend
+domains.
+
+Secret management
+The system should use a secret manager or deployment environment variables rather
+than committed .env files in production.
+
+API key rotation
+The Gemini key and GitHub token should be revocable and rotated regularly.
+
+Raw payload storage
+The webhook payload is saved for debugging. Production systems should evaluate
+whether this data must be minimized or encrypted.
+
+
+11. ERROR HANDLING AND FALLBACKS
+-------------------------------
+
+Agent failures
+Each AI agent is run inside exception handling. If one agent fails, the workflow
+continues rather than losing the complete review.
+
+Gemini failures
+If the complete LangGraph review fails, analyze_code creates a deterministic
+fallback review from the diff text.
+
+GitHub inline comment failures
+The system retries using a normal Pull Request comment.
+
+Webhook response behavior
+The webhook route responds immediately before full AI processing. This prevents
+GitHub from retrying while an AI review is still running.
+
+MongoDB serialization
+MongoDB ObjectId values and datetime values are converted into strings before
+API responses.
+
+Invalid review IDs
+The details endpoint can return a manual-review placeholder when no database
+document is found.
+
+
+12. CURRENT DEVELOPMENT SETUP
+-----------------------------
+
+Backend
+- URL: http://localhost:8000
+- Swagger documentation: http://localhost:8000/docs
+- Main command:
+  cd backend
+  .venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000
+
+Frontend
+- URL: http://localhost:5173
+- Main command:
+  cd frontend
+  npm run dev
+
+Database
+- MongoDB URI is read from MONGODB_URI.
+- Default URI: mongodb://localhost:27017
+- Default database name: ai_code_review
+
+Required environment variables
+- GITHUB_TOKEN
+- GITHUB_WEBHOOK_SECRET
+- GEMINI_API_KEY
+- GEMINI_MODEL
+- MONGODB_URI
+- MONGODB_DB_NAME
+
+For local GitHub testing
+- Run the backend
+- Use ngrok to expose port 8000
+- Configure the ngrok HTTPS URL plus /api/webhook in GitHub
+- Create or update a Pull Request
+
+
+13. TEAM-READY PROJECT SUMMARY
+------------------------------
+
+This project follows a microservice-style separation of concerns, although both
+frontend and backend currently run as separate applications in one repository.
+
+Main responsibilities are separated as follows:
+
+- Routes manage HTTP interfaces
+- Controllers coordinate workflows
+- Services integrate external systems and database operations
+- Agents perform individual AI analysis tasks
+- LangGraph defines workflow order
+- React components handle visualization
+- MongoDB stores durable review history
+
+The design is extensible: a new agent can be added to LangGraph, a new issue type
+can be added to the review response, or a different model can be configured
+through the settings module.
+
+
+14. WHAT YOU SHOULD SAY IN AN INTERVIEW
+----------------------------------------
+
+Use this as a short 30-second introduction:
+
+"I built a full-stack AI-assisted code review application for GitHub Pull
+Requests. It uses GitHub webhooks to detect when a Pull Request is opened or
+updated, fetches the changed files through the GitHub API, and sends the diff
+through a LangGraph workflow. Different agents analyze security, code smells,
+naming, and best practices using Gemini. The backend stores the review in
+MongoDB and posts inline comments or a fallback comment on the Pull Request.
+React and Vite provide a dashboard for viewing review history and details.
+I chose FastAPI for async webhook handling, LangGraph for maintainable AI
+workflow orchestration, MongoDB for flexible review documents, and React for a
+component-based dashboard."
+
+
+15. 2-MINUTE PROJECT EXPLANATION
+-------------------------------
+
+"The problem is that Pull Request review is repetitive and important issues can
+be missed. I built a system that performs an automated first-pass review.
+
+GitHub sends a signed webhook to FastAPI whenever a Pull Request is opened or
+updated. FastAPI validates the HMAC signature, starts a background task, and
+returns an accepted response quickly.
+
+The controller fetches the PR patches using the GitHub API and builds a diff.
+This diff is passed into a LangGraph workflow. Separate agents analyze security,
+code smells, naming, and best practices with Gemini. A summary agent generates
+the overall assessment and a recommendation. A score function calculates a score
+from 100 based on issue severity.
+
+The result is stored in MongoDB through the Motor asynchronous driver. The
+backend then posts the findings to GitHub using inline review comments. If an
+inline review cannot be posted, it falls back to a normal PR comment.
+
+A React dashboard fetches review records and displays the summary, issue
+categories, severity, file, line, suggestion, model, score, and processing time.
+
+The main challenge was coordinating external systems and ensuring the application
+remains responsive. I used background processing for the webhook, separate
+agent responsibilities, JSON extraction for model output, deterministic fallback
+reviews, and fallback comment handling."
+
+
+16. CHALLENGES AND YOUR RESPONSE
+--------------------------------
+
+Challenge: Gemini can fail, rate-limit, or return malformed text.
+Response: Agent exceptions return empty results, JSON text is parsed or extracted,
+and the overall workflow has a deterministic fallback review.
+
+Challenge: Multiple AI calls can slow or overload the API.
+Response: The agents execute sequentially and the system uses temperature zero
+for more predictable output.
+
+Challenge: Webhook processing can be slow.
+Response: GitHub receives HTTP 202-style accepted behavior immediately while
+review processing continues in a background task.
+
+Challenge: GitHub inline comments require valid file paths and line numbers.
+Response: The webhook controller assigns a default file and line when needed,
+and the GitHub service falls back to a normal comment if inline review fails.
+
+Challenge: AI output is not always valid JSON.
+Response: The agents attempt full JSON parsing, then extract the first JSON object
+and return an empty or default result if parsing fails.
+
+Challenge: MongoDB data may contain ObjectIds or datetimes.
+Response: Serialization converts ObjectIds and datetimes into API-safe strings.
+
+Challenge: Package and framework API changes.
+Response: The LangChain, LangGraph, Google Gemini integration, and graph node
+names should be kept on mutually compatible versions. Exact versions should be
+captured in requirements.txt for repeatable setup.
+
+
+17. IMPORTANT INTERVIEW QUESTIONS AND ANSWERS
+---------------------------------------------
+
+Q: What problem does this project solve?
+A: It provides an automated first-pass review for Pull Requests and gives
+developers security and maintainability feedback directly in GitHub.
+
+Q: Is the AI doing the whole code review?
+A: No. It assists by identifying likely issues. Human maintainers still need to
+approve or reject changes.
+
+Q: Why use FastAPI instead of Flask or Django?
+A: FastAPI has native async support, automatic API documentation, and Pydantic
+integration. These features fit an async webhook and REST API.
+
+Q: Why use LangGraph?
+A: LangGraph makes the AI process explicit and modular. Each stage has a clear
+node and edge. Adding or changing an agent does not require rewriting everything.
+
+Q: Why use multiple agents instead of one prompt?
+A: Separate prompts have more focused instructions and outputs. They make the
+system easier to test and extend.
+
+Q: Why MongoDB instead of PostgreSQL?
+A: MongoDB supports flexible nested review documents, lists of findings, and
+variable issue fields. The project is read-oriented and document-based.
+
+Q: When should PostgreSQL be used instead?
+A: PostgreSQL would be a better choice for complex relational joins, strict
+transactions, or strongly normalized data.
+
+Q: How does webhook security work?
+A: GitHub signs the raw body with HMAC-SHA256. The backend computes an expected
+signature using the webhook secret and compares it to the GitHub header.
+
+Q: Why validate the raw request body?
+A: HMAC verification must use the exact bytes received. Parsing or re-serializing
+the JSON before verification could change whitespace or ordering and invalidate
+the signature.
+
+Q: How does the webhook avoid blocking GitHub?
+A: The webhook verifies and parses the request, creates a background task, and
+returns immediately. AI analysis continues asynchronously.
+
+Q: How would you improve this project in production?
+A: Add a durable queue such as Redis or RabbitMQ, worker processes, webhook
+deduplication, database indexes, retry policies, authentication, rate limiting,
+observability, model timeouts, tests, CI/CD, containerization, secret management,
+and restricted CORS.
+
+Q: How would you prevent duplicate reviews?
+A: Track GitHub delivery IDs and commit SHAs, then reject or deduplicate repeated
+deliveries.
+
+Q: How would you scale it?
+A: Move review jobs to a queue and workers, isolate AI calls, use caching,
+paginate MongoDB queries, and deploy backend and frontend separately behind a
+load balancer or serverless platform.
+
+Q: How would you test it?
+A: Test HMAC signature verification, webhook payload validation, GitHub API
+mocking, individual agents with mocked model responses, LangGraph transitions,
+MongoDB serialization, fallback behavior, and frontend API states.
+
+Q: What are the main limitations?
+A: AI findings can contain false positives, model access can fail or be limited,
+large diffs can exceed context limits, inline line locations may be inaccurate,
+and the local webhook setup requires a public tunnel.
+
+Q: What is the review score formula?
+A: The project starts at 100 and subtracts weights based on issue severity.
+Security issues are weighted higher, code smells and naming issues have lower
+weights, and the final result is constrained between 0 and 100.
+
+Q: Does it use Bedrock or AWS?
+A: The current implementation uses Google Gemini and LangChain. PDF and setup
+files mention earlier or alternate integration ideas, but the running code in
+backend/agents and backend/services uses Gemini.
+
+
+18. RESUME DESCRIPTION
+----------------------
+
+"Developed a full-stack AI-assisted GitHub Pull Request review system using
+React, FastAPI, LangGraph, LangChain, Gemini, MongoDB, and GitHub APIs. Implemented
+HMAC-secured webhooks, multi-agent code analysis, automated inline GitHub
+comments, asynchronous MongoDB storage, structured fallback handling, and an
+interactive review dashboard."
+
+
+19. KEY FEATURES TO DEMONSTRATE
+-------------------------------
+
+- GitHub webhook integration
+- Webhook signature verification
+- Pull Request diff retrieval
+- Multi-agent AI review
+- Gemini model integration
+- LangGraph workflow orchestration
+- Review score calculation
+- MongoDB persistence
+- Inline GitHub comments
+- Normal comment fallback
+- React dashboard
+- Loading and error handling
+- API health reporting
+- Structured logging
+
+
+20. SIMPLE ONE-LINE PROJECT DESCRIPTION
+---------------------------------------
+
+"An event-driven AI code review assistant that analyzes GitHub Pull Requests,
+stores findings in MongoDB, posts feedback to GitHub, and displays results in a
+React dashboard."
