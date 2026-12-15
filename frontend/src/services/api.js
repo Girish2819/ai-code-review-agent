@@ -1,17 +1,40 @@
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
+import axios from 'axios';
 
-export async function getReviews() {
-  const response = await fetch(`${BASE_URL}/reviews`)
-  if (!response.ok) {
-    throw new Error('Failed to fetch reviews')
-  }
-  return response.json()
-}
+const API_BASE = 'http://localhost:8000/api';
 
-export async function getReview(id) {
-  const response = await fetch(`${BASE_URL}/reviews/${id}`)
-  if (!response.ok) {
-    throw new Error('Failed to fetch review details')
+const client = axios.create({
+  baseURL: API_BASE,
+  timeout: 60000,
+});
+
+// Error interceptor
+client.interceptors.response.use(
+  response => response.data,
+  error => {
+    console.error('API Error:', error);
+    throw error;
   }
-  return response.json()
-}
+);
+
+export const reviewAPI = {
+  getReviews: (params = {}) => client.get('/reviews', { params }),
+  getReviewById: (id) => client.get(`/reviews/${id}`),
+  getTimeline: (id) => client.get(`/reviews/${id}/timeline`),
+  getAgents: (id) => client.get(`/reviews/${id}/agents`),
+};
+
+export const analyticsAPI = {
+  getDashboard: () => client.get('/analytics/dashboard'),
+  getCharts: () => client.get('/analytics/charts'),
+};
+
+export const repositoryAPI = {
+  getRepositories: () => client.get('/repositories'),
+  getRepository: (name) => client.get(`/repositories/${name}`),
+};
+
+export const securityAPI = {
+  getIssues: (params = {}) => client.get('/security/issues', { params }),
+};
+
+export default client;
